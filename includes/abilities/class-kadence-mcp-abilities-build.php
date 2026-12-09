@@ -608,7 +608,7 @@ class Kadence_MCP_Abilities_Build {
 				'args' => array(
 					'label'       => __( 'Een Kadence-object exporteren als pakket', 'mcp-abilities-kadence' ),
 					'summary'     => __( 'Inhoud én _kad-instellingen van een navigatie, header, element, query, card of vector, met de ID\'s die op een andere site een kaart nodig hebben.', 'mcp-abilities-kadence' ),
-					'description' => __( 'Leest een Kadence-object uit als één pakket: de blokken in post_content en de weergave-instellingen in _kad-meta (schaduwen, kleuren, plaatsing, breedtes) — het deel dat get-raw-markup en prepare-import niet meenemen. Noemt ook de posts en media waarnaar verwezen wordt, met type, titel, slug of bestandsnaam, zodat je hun tegenstuk op de andere site kunt opzoeken. Geef het pakket daarna aan import-entity op de andere site. Schrijft niets.', 'mcp-abilities-kadence' ),
+					'description' => __( 'Leest een Kadence-object uit als één pakket: de blokken in post_content en de weergave-instellingen in _kad-meta (schaduwen, kleuren, plaatsing, breedtes) — het deel dat get-raw-markup en prepare-import niet meenemen. Noemt ook de posts en media waarnaar verwezen wordt, met type, titel, slug of bestandsnaam, zodat je hun tegenstuk op de andere site kunt opzoeken. Geef het pakket daarna aan import-entity op de andere site. Lege _kad-sleutels die Kadence voor dit posttype niet registreert gaan niet mee (ze staan in meta_skipped): import-entity zou ze weigeren. Schrijft niets.', 'mcp-abilities-kadence' ),
 					'input_schema' => array(
 						'type'       => 'object',
 						'properties' => array(
@@ -4306,7 +4306,7 @@ class Kadence_MCP_Abilities_Build {
 		if ( is_wp_error( $gebruik ) ) {
 			$bezwaren[] = sprintf( __( 'find-usages faalde (%s), dus het is onbekend waar dit object nog staat.', 'mcp-abilities-kadence' ), $gebruik->get_error_message() );
 		} elseif ( ! empty( $gebruik['truncated'] ) ) {
-			$bezwaren[] = sprintf( __( 'De scan is begrensd op %d posts en dekt de site mogelijk niet helemaal.', 'mcp-abilities-kadence' ), (int) $gebruik['scanned'] );
+			$bezwaren[] = sprintf( __( 'Meer dan %d posts bevatten de tekst van een verwijzing naar dit ID en niet allemaal zijn nagelopen; het object kan nog ergens staan.', 'mcp-abilities-kadence' ), (int) $gebruik['candidates'] );
 		}
 
 		if ( 'kadence_element' === $post->post_type && 'publish' === $post->post_status && '' !== (string) get_post_meta( $post->ID, '_kad_element_hook', true ) ) {
@@ -4428,15 +4428,35 @@ class Kadence_MCP_Abilities_Build {
 			return new WP_Error( 'kadence_mcp_cannot_read', __( 'Dit account mag deze post niet lezen (zie check-access).', 'mcp-abilities-kadence' ) );
 		}
 
-		$meta = array();
+		$meta       = array();
+		$bekend     = array_keys( get_registered_meta_keys( 'post', $post->post_type ) );
+		$weggelaten = array();
 
 		foreach ( get_post_meta( $post->ID ) as $sleutel => $waarden ) {
-			if ( 0 === strpos( (string) $sleutel, '_kad_' ) ) {
-				$meta[ $sleutel ] = maybe_unserialize( $waarden[0] );
+			if ( 0 !== strpos( (string) $sleutel, '_kad_' ) ) {
+				continue;
 			}
+
+			$waarde = maybe_unserialize( $waarden[0] );
+
+			// Dezelfde regel als import-entity: alleen sleutels die Kadence voor
+			// dit posttype registreert. Een lege sleutel daarbuiten gaat niet mee:
+			// import-entity weigert hem op een nieuw object, en leeg draagt hij
+			// niets over. Bij Ondernemersfonds Utrecht (09-12-2026) had header 8000
+			// veertien lege _kad_blocks_* en _kad_post_* (blijven staan na het
+			// bewerken in de editor), en weigerde de import het hele pakket. Een
+			// gevulde sleutel blijft wel in het pakket: stil weglaten zou iets
+			// verliezen, en dan noemt import-entity hem.
+			if ( ! empty( $bekend ) && ! in_array( $sleutel, $bekend, true ) && ( '' === $waarde || null === $waarde || array() === $waarde ) ) {
+				$weggelaten[] = (string) $sleutel;
+				continue;
+			}
+
+			$meta[ $sleutel ] = $waarde;
 		}
 
 		ksort( $meta );
+		sort( $weggelaten );
 
 		// Welke ID's staan erin? Die bestaan op de andere site onder een ander
 		// nummer; de kaarten van import-entity zetten ze om.
@@ -4488,17 +4508,22 @@ class Kadence_MCP_Abilities_Build {
 				'content'   => $post->post_content,
 				'meta'      => (object) $meta,
 			),
-			'references' => array(
+			'references'   => array(
 				'posts' => array_values( $verwijzingen['posts'] ),
 				'media' => array_values( $verwijzingen['media'] ),
 			),
-			'status'     => sprintf(
+			'meta_skipped' => $weggelaten,
+			'status'       => sprintf(
 				/* translators: 1: meta keys, 2: post refs, 3: media refs. */
 				__( 'Pakket met de inhoud en %1$d _kad-instellingen. Er wordt verwezen naar %2$d posts en %3$d media; zoek hun tegenstuk op de andere site (op slug, titel of bestandsnaam) en geef die mee als post_map en media_map aan import-entity. ID\'s in de meta zelf (bijvoorbeeld paginavoorwaarden van een element) zet import-entity niet om; die staan in zijn voorstel onder meta_ids_to_check.', 'mcp-abilities-kadence' ),
 				count( $meta ),
 				count( $verwijzingen['posts'] ),
 				count( $verwijzingen['media'] )
-			),
+			) . ( $weggelaten ? ' ' . sprintf(
+				/* translators: %d: number of skipped meta keys. */
+				__( '%d lege sleutels die Kadence voor dit posttype niet registreert zijn weggelaten (meta_skipped); import-entity zou ze weigeren.', 'mcp-abilities-kadence' ),
+				count( $weggelaten )
+			) : '' ),
 		);
 	}
 

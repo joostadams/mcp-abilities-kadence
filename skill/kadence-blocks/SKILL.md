@@ -1343,9 +1343,11 @@ in één keer met `set-entity-meta` en `items`.
   `inspect-post` meldt dat. Verzwijg dat verschil niet tegen de gebruiker.
 - `get-post-meta` geeft alleen sleutels op `_kad_`, `_kt_` en `kadence_` terug.
   Het aantal weggelaten sleutels staat in `withheld`; vraag daar niet omheen.
-- `find-usages` scant een begrensd aantal posts. Staat er in de statusregel dat
-  de scan begrensd was, meld dat dan mee in plaats van "nergens gebruikt" te
-  zeggen.
+- `find-usages` doorzoekt in de database alle posts van de gekozen types;
+  `scan_limit` begrenst alleen hoeveel posts met de tekst `"id":N` daarna per
+  blok worden nagelopen. Staat `truncated` op true, meld dat dan mee in plaats
+  van "nergens gebruikt" te zeggen. (Tot 1.27.1 scande hij alleen de laatst
+  gewijzigde 300 tot 1000 posts en miste hij op grote sites oude headers.)
 
 ## Vertalingen koppelen (WPML): `connect-translation`
 

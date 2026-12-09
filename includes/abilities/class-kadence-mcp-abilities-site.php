@@ -149,7 +149,7 @@ class Kadence_MCP_Abilities_Site {
 				'args' => array(
 					'label'       => __( 'Zoeken waar een Kadence-object gebruikt wordt', 'mcp-abilities-kadence' ),
 					'summary'     => __( 'Welke posts verwijzen naar deze query, navigatie, card of header.', 'mcp-abilities-kadence' ),
-					'description' => __( 'Zoekt posts waarvan de inhoud naar een bepaald Kadence-object verwijst. Blokken als kadence/query, kadence/navigation, kadence/query-card en kadence/header nemen het object op via een id-attribuut; deze tool zoekt op dat id. Gebruik dit voordat je iets aanpast aan een gedeeld object, om te weten waar de wijziging landt. De zoekopdracht scant de inhoud van posts en is daarom begrensd: het aantal gescande posts staat in de statusregel, zodat een onvolledige uitkomst niet als volledig leest.', 'mcp-abilities-kadence' ),
+					'description' => __( 'Zoekt posts waarvan de inhoud naar een bepaald Kadence-object verwijst. Blokken als kadence/query, kadence/navigation, kadence/query-card en kadence/header nemen het object op via een id-attribuut; deze tool zoekt op dat id. Gebruik dit voordat je iets aanpast aan een gedeeld object, om te weten waar de wijziging landt. De database doorzoekt de inhoud van alle posts van de gekozen types op de tekst "id":N; scan_limit begrenst alleen hoeveel van die posts daarna per blok worden nagelopen. Staat truncated op true, dan waren er meer en is de uitkomst mogelijk onvolledig; de statusregel zegt dat ook.', 'mcp-abilities-kadence' ),
 					'input_schema' => array(
 						'type'       => 'object',
 						'properties' => array(
@@ -176,9 +176,11 @@ class Kadence_MCP_Abilities_Site {
 					'output_schema' => array(
 						'type'       => 'object',
 						'properties' => array(
-							'usages' => array( 'type' => 'array' ),
-							'scanned' => array( 'type' => 'integer' ),
-							'status'  => array( 'type' => 'string' ),
+							'usages'     => array( 'type' => 'array' ),
+							'scanned'    => array( 'type' => 'integer' ),
+							'candidates' => array( 'type' => 'integer' ),
+							'truncated'  => array( 'type' => 'boolean' ),
+							'status'     => array( 'type' => 'string' ),
 						),
 					),
 					'execute_callback' => array( __CLASS__, 'find_usages' ),
@@ -1036,25 +1038,54 @@ class Kadence_MCP_Abilities_Site {
 				)
 			);
 
-		$posts = get_posts(
-			array(
-				'post_type'        => $types,
-				'post_status'      => 'any',
-				'numberposts'      => $limiet,
-				'orderby'          => 'modified',
-				'order'            => 'DESC',
-				'suppress_filters' => false,
+		// De database kiest de kandidaten, niet de nieuwste N posts. Tot 1.27.1
+		// liep deze scan de laatst gewijzigde posts af (standaard 300, hoogstens
+		// 1000) en keek pas daarna in de inhoud. Op een site met meer posts viel
+		// een object dat lang niet gewijzigd is erbuiten: bij Ondernemersfonds
+		// Utrecht (09-12-2026, ruim 1000 posts) vond hij header 8000 niet, terwijl
+		// die als siteheader navigatie 8016 en A/B-test 7905 opneemt. Nu zoekt de
+		// database over alle posts van deze types op de tekst "id":N; scan_limit
+		// begrenst alleen hoeveel van die kandidaten er per blok worden nagelopen.
+		// Dezelfde statussen als post_status any in WP_Query (zonder prullenbak,
+		// automatische concepten en inherit). Taalfilters van WPML of Polylang
+		// gelden hier niet, en dat is bedoeld: gebruik in elke taal telt.
+		global $wpdb;
+
+		$statussen = array_values( get_post_stati( array( 'exclude_from_search' => false ) ) );
+		$waar      = 'post_type IN ( ' . implode( ', ', array_fill( 0, count( $types ), '%s' ) ) . ' )'
+			. ' AND post_status IN ( ' . implode( ', ', array_fill( 0, count( $statussen ), '%s' ) ) . ' )';
+		$waarden   = array_merge( $types, $statussen );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		$gescand = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE {$waar}", $waarden ) );
+		$ids     = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT ID FROM {$wpdb->posts} WHERE {$waar} AND post_content LIKE %s AND post_content REGEXP %s ORDER BY post_modified_gmt DESC LIMIT %d",
+				// LIKE is snel maar vindt bij id 8 ook "id":80 en "id":812 (een
+				// afbeelding draagt zijn bijlage-ID ook als "id"). Op een grote site
+				// drukken die de echte treffers uit de limiet; de REGEXP eist een
+				// niet-cijfer erachter, in MySQL en MariaDB gelijk.
+				array_merge( $waarden, array( '%' . $wpdb->esc_like( '"id":' . $object_id ) . '%', '"id":' . $object_id . '([^0-9]|$)', $limiet + 1 ) )
 			)
 		);
+		// phpcs:enable
+
+		$begrensd = count( $ids ) > $limiet;
+		$ids      = array_map( 'intval', array_slice( $ids, 0, $limiet ) );
+
+		_prime_post_caches( $ids, false, false );
 
 		// Het id staat in de blokmarkup als "id":232. Op die vorm zoeken en
 		// niet op het kale getal, anders matcht elk toevallig voorkomen. En met
 		// een grens erachter: tot 1.26.0 vond "id":2 ook "id":24 en "id":200.
+		// De LIKE hierboven heeft die grens niet, dus hier nog een keer.
 		$patroon  = '/"id":' . $object_id . '(?![0-9])/';
 		$gevonden = array();
 
-		foreach ( $posts as $post ) {
-			if ( ! preg_match( $patroon, (string) $post->post_content ) ) {
+		foreach ( $ids as $id ) {
+			$post = get_post( $id );
+
+			if ( ! $post || ! preg_match( $patroon, (string) $post->post_content ) ) {
 				continue;
 			}
 
@@ -1080,35 +1111,40 @@ class Kadence_MCP_Abilities_Site {
 			);
 		}
 
-		$gescand  = count( $posts );
-		$begrensd = $gescand >= $limiet;
+		$kandidaten = count( $ids );
 
 		if ( empty( $gevonden ) ) {
 			$status = $begrensd
 				? sprintf(
-					/* translators: %d: number of posts scanned. */
-					__( 'geen treffers, maar de scan is begrensd op %d posts — dat is mogelijk niet de hele site. Verhoog scan_limit of beperk post_type.', 'mcp-abilities-kadence' ),
-					$gescand
+					/* translators: 1: number of candidates checked, 2: object ID. */
+					__( 'geen treffers in de %1$d nagelopen posts, maar meer posts bevatten de tekst "id":%2$d en die zijn niet nagelopen. Verhoog scan_limit of beperk post_type.', 'mcp-abilities-kadence' ),
+					$kandidaten,
+					$object_id
 				)
 				: sprintf(
-					/* translators: %d: number of posts scanned. */
-					__( 'geen treffers in alle %d gescande posts. Dit object wordt nergens via een id-attribuut opgenomen.', 'mcp-abilities-kadence' ),
+					/* translators: %d: number of posts searched. */
+					__( 'geen treffers in alle %d doorzochte posts. Dit object wordt nergens via een id-attribuut opgenomen.', 'mcp-abilities-kadence' ),
 					$gescand
 				);
 		} else {
 			$status = sprintf(
-				/* translators: 1: number of matches, 2: number scanned. */
-				__( '%1$d posts verwijzen naar dit object, van %2$d gescande posts.', 'mcp-abilities-kadence' ),
+				/* translators: 1: number of matches, 2: number searched. */
+				__( '%1$d posts verwijzen naar dit object; doorzocht: alle %2$d posts van deze types.', 'mcp-abilities-kadence' ),
 				count( $gevonden ),
 				$gescand
-			) . ( $begrensd ? ' ' . __( 'De scan was begrensd, dus er kunnen er meer zijn.', 'mcp-abilities-kadence' ) : '' );
+			) . ( $begrensd ? ' ' . sprintf(
+				/* translators: %d: number of candidates checked. */
+				__( 'Er waren meer dan %d kandidaten en niet allemaal zijn nagelopen, dus er kunnen er meer zijn.', 'mcp-abilities-kadence' ),
+				$kandidaten
+			) : '' );
 		}
 
 		return array(
-			'usages'    => $gevonden,
-			'scanned'   => $gescand,
-			'truncated' => $begrensd,
-			'status'    => $status,
+			'usages'     => $gevonden,
+			'scanned'    => $gescand,
+			'candidates' => $kandidaten,
+			'truncated'  => $begrensd,
+			'status'     => $status,
 		);
 	}
 

@@ -4,7 +4,7 @@ Tags: mcp, kadence, abilities, ai
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.27.1
+Stable tag: 1.27.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -39,6 +39,10 @@ Kadence Blocks > MCP.
 Vereist de WordPress Abilities API en de MCP Adapter.
 
 == Changelog ==
+
+= 1.27.2 =
+* Fix: find-usages vond oude objecten niet op een site met veel posts. Hij liep de laatst gewijzigde 300 (hoogstens 1000) posts af en zocht pas daarna in de inhoud; een header die lang niet gewijzigd was viel erbuiten. Waargenomen op Ondernemersfonds Utrecht (09-12-2026): header 8000, de siteheader, ontbrak bij navigatie 8016 en A/B-test 7905. Nu kiest de database de kandidaten over alle posts van de gekozen types (LIKE plus REGEXP op "id":N met een niet-cijfer erachter), en begrenst scan_limit alleen hoeveel daarvan per blok worden nagelopen. Nieuw in de uitvoer: candidates; scanned is nu het aantal doorzochte posts. trash-post meldt "begrensd" daardoor alleen nog als er echt meer kandidaten waren, niet meer op elke site met meer dan 1000 posts.
+* Fix: export-entity gaf lege _kad-sleutels mee die Kadence voor het posttype niet registreert (bij een header _kad_blocks_* en _kad_post_*, die na het bewerken in de editor blijven staan), en import-entity weigerde daarop het hele pakket. Zulke lege sleutels laat export-entity nu weg en noemt ze in meta_skipped. Een gevulde blijft in het pakket; import-entity noemt hem dan.
 
 = 1.27.1 =
 * Fix: create-post en update-post zien nu ACF-veldgroepen die aan een term hangen (locatieregel op een tag, categorie of eigen taxonomie). De velden werden opgezocht met alleen het posttype, en ACF geeft een termregel zonder post_id altijd false; zo'n veld werd geweigerd met "hoort bij geen veldgroep". Het scherm voor ACF draagt nu het post-ID en de termen zoals ze na de aanroep staan (wat de invoer per taxonomie opgeeft vervangt de huidige termen). Waargenomen op Ondernemersfonds Utrecht: "Hero afbeelding Nieuws" (post_tag:nieuws) was niet te schrijven.
