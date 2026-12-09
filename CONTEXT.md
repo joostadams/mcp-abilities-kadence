@@ -291,4 +291,4 @@ beschrijft, en komt op drie manieren bij een agent:
   ongecommitte wijzigingen tellen meteen.
 
 Wat niet meer gebeurt: een kopie per klantrepo in `.claude/skills/`. Die acht kopieën liepen
-allemaal achter (de laatste was van 1.26.1), en niemand trok ze gelijk.
+op 09-12-2026 allemaal achter, de een meer dan de ander, en niemand trok ze gelijk.
