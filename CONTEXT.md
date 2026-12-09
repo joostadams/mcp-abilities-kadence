@@ -277,3 +277,18 @@ hier niet" een beslissing is en geen detail.
 Wat de import niet kan: de geldigheid in de editor bewijzen. Die toets zit in de
 JavaScript van elk blok. De skill schrijft daarom voor de post na het invoegen
 in de editor te openen.
+
+## De skill reist op drie manieren mee (09-12-2026)
+
+`skill/kadence-blocks` is de enige bron. Hij verandert in dezelfde commit als de code die hij
+beschrijft, en komt op drie manieren bij een agent:
+
+- **In de ZIP**, als download onder Kadence Blocks → MCP, voor wie de plugin los gebruikt.
+- **Bij Dutch Portfolio** via de plugin `kadence-werkwijze` in de marktplaats `claude-plugins`.
+  Die heeft een kopie uit de laatste tag: na elke tag in die repo
+  `scripts/kadence-skill-bijwerken.sh` draaien, committen en pushen naar `main`.
+- **Bij Joost** als symlink: `~/.claude/skills/kadence-blocks` wijst naar deze map, dus ook
+  ongecommitte wijzigingen tellen meteen.
+
+Wat niet meer gebeurt: een kopie per klantrepo in `.claude/skills/`. Die acht kopieën liepen
+allemaal achter (de laatste was van 1.26.1), en niemand trok ze gelijk.
